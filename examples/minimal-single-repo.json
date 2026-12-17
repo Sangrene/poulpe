@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "project": "my-app-json",
+  "workspace": {
+    "topology": "worktrees",
+    "artifacts_dir": ".poulpe-briefs"
+  },
+  "agents": {
+    "default": "auto",
+    "master_model": "gemini-2.5-pro",
+    "worker_model": "gemini-2.5-flash",
+    "models_by_repo": {
+      "payments": "claude-opus-4"
+    }
+  },
+  "git": {
+    "base_branch": "main"
+  },
+  "lanes": {
+    "feature": {
+      "label": "Tasks",
+      "kind": "dag",
+      "shortcut": "s",
+      "post_stages": [
+        {
+          "id": "retro",
+          "type": "retro"
+        }
+      ]
+    }
+  }
+}

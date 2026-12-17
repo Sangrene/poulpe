@@ -1,0 +1,29 @@
+# Minimal single-repo / monorepo Poulpe config (zero external integrations).
+# Uses git worktrees so multiple workers can implement briefs in parallel on one repo.
+version: 1
+project: my-app
+
+workspace:
+  topology: worktrees
+  artifacts_dir: .poulpe-briefs
+
+agents:
+  default: auto                    # Auto-detects claude / antigravity / codex / copilot
+  master_model: claude-opus-4      # Stronger model for planning & orchestration
+  worker_model: claude-sonnet-4    # Faster model for implementation workers
+
+git:
+  base_branch: main
+  branch_templates:
+    default: "feat/{ticket}-{slug}"
+    bug: "fix/{ticket}-{slug}"
+
+lanes:
+  feature:
+    label: Tasks
+    kind: dag
+    shortcut: s
+    contract_file: ""              # Optional contract for lightweight workflows
+    post_stages:
+      - id: retro
+        type: retro

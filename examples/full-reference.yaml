@@ -1,0 +1,260 @@
+# Complete annotated reference showing every supported YAML/JSON configuration key.
+# Validate anytime with: poulpe --config examples/full-reference.yaml config validate
+version: 1
+project: full-reference
+
+tmux:
+  session: poulpe-reference        # Empty defaults to `poulpe-<project>`
+  stale_seconds: 600               # Seconds before a silent "working" session becomes STALE
+
+workspace:
+  topology: sibling_repos          # sibling_repos | explicit_map | worktrees
+  repos_dir: ..                    # Used by sibling_repos (relative to config dir or absolute)
+  artifacts_dir: briefs            # Per-anchor briefs/contracts/gate files directory
+  state_dir: .poulpe               # Local runtime state (receipts, live hooks, seeds)
+  worktrees_dir: null              # Override git worktree directory (worktrees topology)
+  repo_name_normalization: true    # Match foo-bar and foo_bar interchangeably
+  repos:
+    api-service:
+      path: ../api-service         # Explicit path override (required for explicit_map)
+      base_branch: main            # Per-repo base branch override
+      agent: claude                # Per-repo coding agent override
+      model: claude-opus-4         # Per-repo implementation model override (highest priority)
+    web-app:
+      base_branch: develop
+      agent: codex
+      model: gpt-5
+  hosted_libraries:
+    names: [shared_core]           # Shared libraries edited inside a host service
+    path_template: "{host_dir}/.venv/src/{lib}"
+
+agents:
+  default: auto                    # auto | claude | antigravity (agy) | codex | copilot | <custom>
+  worker_agent: null               # Optional separate default agent for workers
+  agents_by_repo:
+    docs-site: antigravity
+  master_model: claude-opus-4      # Default model for orchestrating masters
+  worker_model: claude-sonnet-4-6  # Default model for implementation workers
+  models_by_repo:
+    docs-site: gemini-2.5-pro
+  detect_order: [claude, antigravity, codex, copilot]
+  drivers:
+    claude:
+      binary: claude
+      extra_args: []
+      trust_check: true
+    antigravity:
+      binary: agy
+      extra_args: []
+    codex:
+      binary: codex
+      extra_args: []
+      input_prompt_patterns:
+        - "(?i)approve this command"
+    copilot:
+      binary: copilot
+      extra_args: []
+    my_custom_cli:                 # Example custom agent adapter
+      binary: my-agent
+      model_flag: "--model {model}"
+      add_dir_flag: "--dir {dir}"
+      launch_template: '{bin} {model_flag} {add_dirs} {extra} --prompt-file {seed_file}'
+      resume_template: '{bin} {model_flag} {add_dirs} {extra} --resume {session_id}'
+      extra_args: ["--interactive"]
+
+git:
+  base_branch: main
+  remote: origin
+  one_branch_per_repo: true
+  forbid_new_branch_in_brief: true
+  branch_templates:
+    default: "feature/{ticket}-{slug}"
+    bug: "fix/{ticket}-{slug}"
+    chore: "chore/{ticket}-{slug}"
+  slug_max_len: 40
+  title_separator: " — "
+
+forge:
+  type: github                     # none | github | gitlab | command
+  refresh_seconds: 60
+  pr_sync:
+    enabled: true
+    start_marker: "<!-- poulpe-briefs:start -->"
+    end_marker: "<!-- poulpe-briefs:end -->"
+    item_marker: "<!-- brief:{stem} -->"
+  # For `type: command`:
+  view_cmd: []
+  edit_body_cmd: []
+  me_cmd: []
+
+tracker:
+  type: none                       # none | jira | github_issues | linear | command
+  base_url: null                   # Or use base_url_env
+  base_url_env: JIRA_BASE_URL
+  token_env: JIRA_BEARER_TOKEN
+  env_file: .env
+  key_pattern: "^[A-Z][A-Z0-9]+-\\d+$"
+  refresh_seconds: 60
+  status_flow:
+    - Backlog
+    - In Progress
+    - In Review
+    - Done
+  dashboard_status_rules:
+    done_statuses: [Done]
+    reopened_statuses: [In Progress, In Review]
+    external_statuses: []
+  auto_transition:
+    opt_in_file: investigation.md
+    opt_in_key: tracker
+    opt_in_value: follow
+    min_status: In Progress
+    command: ["echo", "transition", "{key}", "to", "{target}"]
+    on_pr_opened: In Review
+    on_all_merged: Done
+    timeout_seconds: 30
+  # For `type: command`:
+  fetch_cmd: []
+  me_cmd: []
+
+docs_sync:
+  type: none                       # none | git_log | command
+  repo_dir: wiki
+  log_file: wiki/log.md
+  auto_pull_on_start: false
+  entry_regex: "^## \\[(\\d{4}-\\d{2}-\\d{2})\\]"
+  stories_dir: stories
+  block_until_synced: false
+  check_cmd: []
+
+permissions:
+  profiles:
+    readonly_base:
+      allow:
+        - "Edit(briefs/{anchor}/**)"
+      deny: []
+    extended_profile:
+      extends: [readonly_base]
+      allow:
+        - "Bash(poulpe peek *)"
+
+mcp:
+  profiles:
+    browser_tools:
+      servers:
+        playwright:
+          command: npx
+          args: ["-y", "@playwright/mcp@latest"]
+          env:
+            POULPE_ANCHOR: "{anchor}"
+
+prompts:
+  # Provide either inline text or *_file (resolved relative to config dir); omit to use built-in defaults
+  worker_rules: null
+  worker_rules_file: null
+  brief_first: null
+  brief_first_file: null
+  brief_continue: null
+  brief_continue_file: null
+  brief_library: null
+  brief_library_file: null
+
+lanes:
+  feature:
+    label: Features
+    kind: dag                      # dag | staged | pool
+    shortcut: s
+    agent: null
+    master_model: null
+    worker_model: null
+    master_prompt: "Invoke the poulpe-orchestrate skill for anchor {anchor} and follow it."
+    contract_file: contract.md     # Set "" to make contract optional
+    permissions_profile: readonly_base
+    mcp_profile: null
+    post_stages:
+      - id: merged
+        type: merge_wait           # merge_wait | worker_session | retro | command
+        poll_seconds: 60
+        timeout_seconds: 3600
+      - id: review
+        type: worker_session
+        repo: api-service
+        receipt_stem: review
+        agent: claude
+        model: claude-opus-4
+        idle_label: "IDLE, waiting for human sign-off"
+        requires_stages: [merged]
+        permissions_profile: readonly_base
+        mcp_profile: browser_tools
+        skip_if:
+          file: investigation.md
+          front_matter_key: review
+          equals: skip
+      - id: notify
+        type: command
+        requires_stages: [review]
+        command: ["echo", "Anchor {anchor} finished"]
+        cwd: null
+      - id: retro
+        type: retro
+        requires_stages: [notify]
+
+  bug:
+    label: Bugs
+    kind: staged
+    shortcut: b
+    master_prompt: "Invoke the poulpe-investigate skill for bug {anchor} and follow it."
+    pool_mode_prompt: "Invoke the poulpe-investigate skill for bug {anchor} in pool mode for run {run} and follow it."
+    pool_receipt_stem: investigation
+    gate_file: investigation.md
+    allowed_tracker_types: [Bug]
+    permissions_profile: extended_profile
+    pool_permissions_profile: readonly_base
+    mcp_profile: browser_tools
+    closed_verdicts: [already-fixed, works-as-designed, duplicate, cannot-reproduce]
+    waiting_verdicts: [needs-info, needs-decision]
+    actionable_verdicts: [bug]
+    post_stages:
+      - id: merged
+        type: merge_wait
+      - id: retro
+        type: retro
+        requires_stages: [merged]
+
+  triage:
+    label: Triage
+    kind: pool
+    shortcut: t
+    run_prefix: "TRIAGE-%Y%m%d"
+    runs_dir: triage
+    manifest_file: tickets.json
+    report_file: triage.md
+    master_prompt: "Invoke the poulpe-triage skill for run {anchor} and follow it."
+    permissions_profile: extended_profile
+    child_lane: bug
+    default_parallel: 3
+    default_query: 'type = Bug AND status = Backlog'
+    waiting_query: 'type = Bug AND labels = needs-info'
+
+retro:
+  enabled: true
+  output_file: "briefs/{anchor}/retrospective.md"
+  markers:
+    start: "<!-- poulpe-retro:start -->"
+    end: "<!-- poulpe-retro:end -->"
+  engaged_cap_seconds: 300
+  phases:
+    - id: orchestrate
+      label: "1. Orchestrate (master)"
+      role: master
+    - id: implement
+      label: "2. Implement (workers)"
+      role: worker
+    - id: review
+      label: "3. Review"
+      stage: review
+  pricing:
+    claude-opus-4:   { input: 5.0,  output: 25.0, cache_read: 0.50, cache_write_5m_mult: 1.25, cache_write_1h_mult: 2.0 }
+    claude-sonnet-4: { input: 3.0,  output: 15.0, cache_read: 0.30, cache_write_5m_mult: 1.25, cache_write_1h_mult: 2.0 }
+    gpt-5:           { input: 2.5,  output: 10.0, cache_read: 0.25, cache_write_5m_mult: 1.25, cache_write_1h_mult: 2.0 }
+    gemini-2.5-pro:  { input: 1.25, output: 10.0, cache_read: 0.31, cache_write_5m_mult: 1.25, cache_write_1h_mult: 2.0 }
