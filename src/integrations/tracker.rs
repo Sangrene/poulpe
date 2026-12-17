@@ -227,7 +227,7 @@ fn linear_me(ctx: &Ctx) -> Option<String> {
     let token = ctx.read_secret(&ctx.cfg.tracker.token_env, ctx.cfg.tracker.env_file.as_deref())?;
     let mut resp = ureq::post("https://api.linear.app/graphql")
         .header("Authorization", &token)
-        .send_json(&serde_json::json!({"query": "{ viewer { name } }"}))
+        .send_json(serde_json::json!({"query": "{ viewer { name } }"}))
         .ok()?;
     let v: Value = resp.body_mut().read_json().ok()?;
     v.pointer("/data/viewer/name")

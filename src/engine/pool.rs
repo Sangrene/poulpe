@@ -483,8 +483,9 @@ pub fn retry(ctx: &Ctx, lane_id: &str, run_id: &str, key: &str) -> Result<Vec<St
 }
 
 pub fn wait(ctx: &Ctx, lane_id: &str, run_id: &str, timeout: u64) -> Result<Vec<String>> {
+    type SnapState = (Vec<ItemView>, BTreeMap<String, (String, String)>);
     let tmux = Tmux::new(ctx);
-    let snap = || -> Result<(Vec<ItemView>, BTreeMap<String, (String, String)>)> {
+    let snap = || -> Result<SnapState> {
         let run = load_run(ctx, lane_id, run_id)?;
         let panes = tmux.all_panes();
         let items = view(ctx, lane_id, &run, &panes, now_ts());

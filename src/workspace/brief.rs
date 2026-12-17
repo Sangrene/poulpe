@@ -75,13 +75,7 @@ pub fn parse_brief_text(path: &Path, text: &str, git: &GitConfig) -> Brief {
         .map(|c| c[1].to_string())
         .unwrap_or_default();
     let parts: Vec<&str> = title.split(&git.title_separator).collect();
-    let summary = if parts.len() >= 3 {
-        parts[1]
-    } else if parts.len() == 2 {
-        parts[1]
-    } else {
-        ""
-    };
+    let summary = if parts.len() >= 2 { parts[1] } else { "" };
     let mut slug = NON_SLUG
         .replace_all(&summary.to_lowercase(), "-")
         .trim_matches('-')

@@ -630,10 +630,9 @@ impl App {
             KeyCode::Enter => {
                 if let Some(s) = self.selected_session(anchor)
                     && !self.tui_pane.is_empty()
+                    && let Err(e) = Tmux::new(&self.ctx).show(&self.tui_pane, &s.pane)
                 {
-                    if let Err(e) = Tmux::new(&self.ctx).show(&self.tui_pane, &s.pane) {
-                        self.log(format!("viewer: {e}"));
-                    }
+                    self.log(format!("viewer: {e}"));
                 }
             }
             KeyCode::Tab => {

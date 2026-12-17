@@ -172,8 +172,10 @@ fn end_to_end_worktrees_dag_and_stages_with_stub_agent_and_tmux() {
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    let mut cfg = Config::default();
-    cfg.project = format!("e2e-{}", std::process::id());
+    let mut cfg = Config {
+        project: format!("e2e-{}", std::process::id()),
+        ..Default::default()
+    };
     cfg.workspace.topology = Topology::Worktrees;
     cfg.agents.default = "antigravity".into();
     cfg.agents.master_model = Some("gemini-2.5-pro".into());

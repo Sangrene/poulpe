@@ -7,7 +7,6 @@ fn all_example_configs_parse_and_validate() {
     for rel in [
         "examples/minimal-single-repo.yaml",
         "examples/minimal-single-repo.json",
-        "examples/aplines-sdlc.yaml",
         "examples/full-reference.yaml",
     ] {
         let path = manifest.join(rel);
@@ -18,21 +17,19 @@ fn all_example_configs_parse_and_validate() {
 }
 
 #[test]
-fn aplines_sdlc_parity_config_preserves_all_features() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/aplines-sdlc.yaml");
+fn full_reference_example_preserves_all_features() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/full-reference.yaml");
     let cfg = config::load_file(&path).unwrap();
 
-    assert_eq!(cfg.tmux_session(), "orch");
-    assert_eq!(cfg.workspace.state_dir, ".orchestrator");
-    assert!(cfg.is_hosted_library("aplines_datamodel"));
-    assert!(cfg.is_hosted_library("aplines-datamodel"));
-    assert!(!cfg.is_hosted_library("aplines-front"));
-    assert_eq!(cfg.git.base_branch, "master");
+    assert_eq!(cfg.tmux_session(), "poulpe-reference");
+    assert_eq!(cfg.workspace.state_dir, ".poulpe");
+    assert!(cfg.is_hosted_library("shared_core"));
+    assert!(cfg.is_hosted_library("shared-core"));
+    assert!(!cfg.is_hosted_library("api-service"));
+    assert_eq!(cfg.git.base_branch, "main");
     assert_eq!(cfg.forge.kind, ForgeType::Github);
-    assert_eq!(cfg.forge.pr_sync.start_marker, "<!-- orch-briefs:start -->");
-    assert_eq!(cfg.tracker.kind, TrackerType::Jira);
-    assert_eq!(cfg.tracker.status_flow.len(), 9);
-    assert_eq!(cfg.docs_sync.kind, DocsSyncType::GitLog);
+    assert_eq!(cfg.forge.pr_sync.start_marker, "<!-- poulpe-briefs:start -->");
+    assert_eq!(cfg.tracker.status_flow.len(), 4);
     assert_eq!(cfg.lanes.len(), 3);
     assert_eq!(cfg.lanes["feature"].kind, LaneKind::Dag);
     assert_eq!(cfg.lanes["bug"].kind, LaneKind::Staged);
@@ -41,37 +38,16 @@ fn aplines_sdlc_parity_config_preserves_all_features() {
     // Permission profile inheritance & variable interpolation
     let (allow, _) = config::resolve_permissions(
         &cfg,
-        "bug_browser",
-        &[("anchor", "EAPM-999"), ("root", "/sdlc")],
+        "extended_profile",
+        &[("anchor", "PROJ-999"), ("root", "/ws")],
     )
     .unwrap();
-    assert!(allow.iter().any(|r| r == "Edit(briefs/EAPM-999/**)"));
-    assert!(allow.iter().any(|r| r == "mcp__playwright__browser_navigate"));
-    assert!(!allow.iter().any(|r| r.contains("report EAPM-999")));
-
-    let (triage_allow, _) = config::resolve_permissions(
-        &cfg,
-        "triage_worker",
-        &[("anchor", "EAPM-999")],
-    )
-    .unwrap();
-    assert!(
-        triage_allow
-            .iter()
-            .any(|r| r == "Bash(poulpe report EAPM-999 investigation *)")
-    );
-    assert!(
-        !triage_allow
-            .iter()
-            .any(|r| r.starts_with("mcp__playwright__"))
-    );
+    assert!(allow.iter().any(|r| r == "Edit(briefs/PROJ-999/**)"));
+    assert!(allow.iter().any(|r| r == "Bash(poulpe peek *)"));
 
     // MCP interpolation
-    let mcp = config::resolve_mcp(&cfg, "dev_ui", &[("root", "/tmp/sdlc")]).unwrap();
-    assert_eq!(
-        mcp["playwright"].args[0],
-        "/tmp/sdlc/.claude/skills/dev-ui/scripts/dev_ui.py"
-    );
+    let mcp = config::resolve_mcp(&cfg, "browser_tools", &[("anchor", "PROJ-999")]).unwrap();
+    assert_eq!(mcp["playwright"].env["POULPE_ANCHOR"], "PROJ-999");
 }
 
 #[test]

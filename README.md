@@ -4,11 +4,33 @@
 
 One orchestrating **master** session coordinates many interactive **worker** sessions across repositories (or isolated git worktrees in a single repo), drives DAG dependencies via explicit receipts, runs configurable post-merge stages (merge wait, security/review sessions, custom commands, retrospective & cost analytics), and adapts cleanly across **Claude Code**, **Antigravity (`agy`)**, **Codex**, **Copilot**, or custom CLI agents.
 
-## Quick Start
+## Install
+
+### Prebuilt Binary (macOS & Linux, no Rust required)
+
+Every push to `main` builds and publishes prebuilt binaries (`darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-arm64`) to GitHub Releases.
+
+```sh
+# Install or update to the latest main build (into ~/.local/bin)
+curl -fsSL https://raw.githubusercontent.com/Sangrene/poulpe/main/install.sh | sh
+
+# Or from a local checkout (also works for private repos via `gh auth login`)
+./install.sh
+
+# Install a pinned version or custom bin directory
+POULPE_VERSION=0.1.0 ./install.sh
+POULPE_BIN_DIR=/usr/local/bin ./install.sh
+```
+
+### From Source
 
 ```sh
 cargo install --path .
+```
 
+## Quick Start
+
+```sh
 # Option A: Interactive AI-guided setup (interviews you and writes + validates poulpe.yaml/json)
 poulpe setup                         # auto-detects claude / agy / codex / copilot
 poulpe setup --agent agy --format json --output poulpe.json
@@ -75,4 +97,4 @@ poulpe say ANCHOR WHO "text"                     # Relay a human decision to a s
 poulpe peek ANCHOR WHO [--lines 40]              # Read-only capture of a session screen
 ```
 
-See [examples/](examples/) for ready-to-use configs, including [minimal-single-repo.yaml](examples/minimal-single-repo.yaml), [minimal-single-repo.json](examples/minimal-single-repo.json), and [aplines-sdlc.yaml](examples/aplines-sdlc.yaml).
+See [examples/](examples/) for ready-to-use configs, including [minimal-single-repo.yaml](examples/minimal-single-repo.yaml), [minimal-single-repo.json](examples/minimal-single-repo.json), and [full-reference.yaml](examples/full-reference.yaml).

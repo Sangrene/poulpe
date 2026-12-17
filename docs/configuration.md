@@ -87,7 +87,7 @@ Controls repository layout, artifact/brief directories, runtime state storage, p
 | `workspace.topology` | enum | `"sibling_repos"` | How repositories are laid out on disk. Allowed values:<ul><li>`sibling_repos` — repos live as sibling directories under `workspace.repos_dir`.</li><li>`explicit_map` — every repo must be mapped under `workspace.repos.<name>.path`.</li><li>`worktrees` — single-repo / monorepo mode; Poulpe automatically creates isolated git worktrees under `workspace.worktrees_dir` per `(anchor, worker)`.</li></ul> |
 | `workspace.repos_dir` | `string` | `".."` | Base directory for `sibling_repos` lookup (absolute or relative to workspace root). |
 | `workspace.artifacts_dir` | `string` | `"briefs"` | Directory holding per-anchor folders (`<artifacts_dir>/<ANCHOR>/`) containing contracts, briefs, gate files, and retrospectives. |
-| `workspace.state_dir` | `string` | `".poulpe"` | Local (gitignored) runtime state directory storing `<state_dir>/<ANCHOR>/{state.json, receipts/, live/, *.seed.md, *.settings.json}`. Set to `".orchestrator"` for `aplines/SDLC` compatibility. |
+| `workspace.state_dir` | `string` | `".poulpe"` | Local (gitignored) runtime state directory storing `<state_dir>/<ANCHOR>/{state.json, receipts/, live/, *.seed.md, *.settings.json}`. Can be customized to reuse an existing state directory (e.g. `".orchestrator"`). |
 | `workspace.worktrees_dir` | `string \| null` | `null` | Directory where git worktrees are created in `worktrees` topology. Defaults to `<state_dir>/worktrees`. |
 | `workspace.repo_name_normalization` | `bool` | `true` | When `true`, matches both hyphens (`-`) and underscores (`_`) interchangeably when resolving repo paths, `workspace.repos`, `agents.models_by_repo`, `agents.agents_by_repo`, and hosted libraries. |
 
@@ -393,7 +393,6 @@ Run with `poulpe stage <id> <ANCHOR> [--wait] [--force] [--timeout N]` (or `poul
 
 See the ready-to-use examples in [examples/](../examples/):
 
-- [examples/full-reference.yaml](../examples/full-reference.yaml) — Annotated kitchen-sink reference showing **every** supported key, enum, and option
+- [examples/full-reference.yaml](../examples/full-reference.yaml) — Annotated kitchen-sink reference showing **every** supported key, enum, and option (all 3 lane kinds, hosted libraries, permission & MCP profiles, `skip_if`, forge, tracker, docs sync, retro & pricing)
 - [examples/minimal-single-repo.yaml](../examples/minimal-single-repo.yaml) — ~25-line monorepo / worktrees setup with zero external services
 - [examples/minimal-single-repo.json](../examples/minimal-single-repo.json) — JSON equivalent with per-repo model override
-- [examples/aplines-sdlc.yaml](../examples/aplines-sdlc.yaml) — Full multi-repo SDLC setup (Features + Bugs + Triage lanes, hosted libraries, GitHub `pr_sync`, Jira flow & auto-transitions, Wiki `git_log` sync, Playwright MCP + permission profiles, Stage 6 security session with `skip_if`, Stage 7 retro & pricing)

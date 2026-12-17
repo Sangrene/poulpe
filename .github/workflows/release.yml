@@ -1,0 +1,135 @@
+# Builds prebuilt `poulpe` binaries for Linux (x86_64, arm64) and macOS (arm64, x86_64)
+# on every push to `main` and publishes them to GitHub Releases.
+#
+# Uses one Linux runner with `cargo-zigbuild` (Zig linker, which also ad-hoc signs Apple
+# Silicon binaries). Poulpe links no Apple frameworks (time zones via `jiff`, TLS via
+# `webpki-roots`), so cross-compiling macOS requires no Apple SDK.
+#
+# Release behaviour on every push to `main`:
+#   1. Always updates the rolling `latest` GitHub Release with fresh binaries + SHA-256 checksums.
+#   2. If `Cargo.toml`'s `v<version>` release does not exist yet, also publishes an immutable
+#      versioned release `v<version>`.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional tag to publish/rebuild (defaults to rolling `latest` + `v<version>`)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain & Zig cross-compiler
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target x86_64-unknown-linux-musl \
+            --target aarch64-unknown-linux-musl \
+            --target aarch64-apple-darwin \
+            --target x86_64-apple-darwin
+          rustup default stable
+          pip install --user ziglang
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          cargo install --locked cargo-zigbuild
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-release-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build release binaries
+        run: |
+          cargo zigbuild --release --locked \
+            --target x86_64-unknown-linux-musl \
+            --target aarch64-unknown-linux-musl \
+            --target aarch64-apple-darwin \
+            --target x86_64-apple-darwin
+
+      - name: Package archives & SHA-256 checksums
+        run: |
+          mkdir -p dist
+          pack() {
+            tar -czf "dist/$2.tar.gz" -C "target/$1/release" poulpe
+            (cd dist && sha256sum "$2.tar.gz" > "$2.tar.gz.sha256")
+          }
+          pack x86_64-unknown-linux-musl  poulpe-linux-x86_64
+          pack aarch64-unknown-linux-musl poulpe-linux-arm64
+          pack aarch64-apple-darwin       poulpe-darwin-arm64
+          pack x86_64-apple-darwin        poulpe-darwin-x86_64
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          short_sha=$(git rev-parse --short "$GITHUB_SHA")
+          notes=$(cat <<EOF
+          Prebuilt \`poulpe\` binaries from \`main\` commit \`${short_sha}\` (crate version \`${version}\`).
+
+          ### Install or update
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${GH_REPO}/main/install.sh | sh
+          \`\`\`
+          Or from a local checkout: \`./install.sh\`.
+          EOF
+          )
+
+          publish_rolling() {
+            local tag="$1"
+            local title="$2"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$tag" "$GITHUB_SHA"
+            git push -f origin "refs/tags/$tag"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" dist/* --clobber
+              gh release edit "$tag" --title "$title" --notes "$notes" --latest
+            else
+              gh release create "$tag" dist/* --title "$title" --notes "$notes" --latest
+            fi
+          }
+
+          if [ -n "$INPUT_TAG" ]; then
+            publish_rolling "$INPUT_TAG" "poulpe $INPUT_TAG"
+            exit 0
+          fi
+
+          # 1. Cut an immutable versioned release whenever Cargo.toml version is new
+          vtag="v${version}"
+          if ! gh release view "$vtag" >/dev/null 2>&1; then
+            gh release create "$vtag" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "poulpe ${vtag}" \
+              --notes "$notes"
+          fi
+
+          # 2. Always update the rolling `latest` release on every push to `main`
+          publish_rolling "latest" "poulpe latest (${version} / ${short_sha})"
