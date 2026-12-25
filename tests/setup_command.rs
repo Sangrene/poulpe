@@ -34,11 +34,8 @@ fn output_and_format_resolution() {
         resolve_output_and_format(
             cwd,
             &SetupOpts {
-                agent: None,
-                model: None,
-                format: None,
-                output: None,
                 dry_run: true,
+                ..Default::default()
             }
         ),
         (PathBuf::from("/tmp/ws/poulpe.yaml"), "yaml")
@@ -47,11 +44,9 @@ fn output_and_format_resolution() {
         resolve_output_and_format(
             cwd,
             &SetupOpts {
-                agent: None,
-                model: None,
                 format: Some(InitFormat::Json),
-                output: None,
                 dry_run: true,
+                ..Default::default()
             }
         ),
         (PathBuf::from("/tmp/ws/poulpe.json"), "json")
@@ -60,11 +55,9 @@ fn output_and_format_resolution() {
         resolve_output_and_format(
             cwd,
             &SetupOpts {
-                agent: None,
-                model: None,
-                format: None,
                 output: Some(PathBuf::from("custom.json")),
                 dry_run: true,
+                ..Default::default()
             }
         ),
         (PathBuf::from("/tmp/ws/custom.json"), "json")
@@ -143,6 +136,7 @@ fn inspect_workspace_and_dry_run_prompt_embed_facts_and_reference() {
             format: Some(InitFormat::Yaml),
             output: None,
             dry_run: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -180,6 +174,8 @@ fn setup_with_stub_agent_validates_written_config() {
             format: Some(InitFormat::Yaml),
             output: Some(out_file.clone()),
             dry_run: false,
+            no_map: true,
+            ..Default::default()
         },
     );
     unsafe { std::env::remove_var("POULPE_AGENT_BIN") };

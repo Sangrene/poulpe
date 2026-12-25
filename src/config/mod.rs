@@ -110,6 +110,43 @@ pub fn validate(cfg: &Config) -> Result<()> {
             }
         }
     }
+    // Validate authoring profile references & regexes
+    for (section, perm, mcp) in [
+        ("map", &cfg.map.permissions_profile, &cfg.map.mcp_profile),
+        (
+            "refine",
+            &cfg.refine.permissions_profile,
+            &cfg.refine.mcp_profile,
+        ),
+        (
+            "dispatch",
+            &cfg.dispatch.permissions_profile,
+            &cfg.dispatch.mcp_profile,
+        ),
+    ] {
+        if let Some(p) = perm
+            && !cfg.permissions.profiles.contains_key(p)
+        {
+            bail!("{section} references unknown permissions_profile `{p}`");
+        }
+        if let Some(m) = mcp
+            && !cfg.mcp.profiles.contains_key(m)
+        {
+            bail!("{section} references unknown mcp_profile `{m}`");
+        }
+    }
+    if let Some(lane_id) = &cfg.dispatch.default_lane
+        && !lane_id.is_empty()
+        && !cfg.lanes.contains_key(lane_id)
+    {
+        bail!("dispatch.default_lane references unknown lane `{lane_id}`");
+    }
+    if let Some(pat) = &cfg.dispatch.requirement_id_pattern
+        && !pat.is_empty()
+        && let Err(e) = regex::Regex::new(pat)
+    {
+        bail!("dispatch.requirement_id_pattern is not a valid regex `{pat}`: {e}");
+    }
     // Check permission profile inheritance cycles
     for name in cfg.permissions.profiles.keys() {
         let _ = resolve_permissions(cfg, name, &[])?;

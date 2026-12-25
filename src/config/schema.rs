@@ -25,6 +25,9 @@ pub struct Config {
     pub permissions: PermissionsConfig,
     pub mcp: McpConfig,
     pub prompts: PromptsConfig,
+    pub map: MapConfig,
+    pub refine: RefineConfig,
+    pub dispatch: DispatchConfig,
     pub lanes: IndexMap<String, LaneConfig>,
     pub retro: RetroConfig,
 }
@@ -46,6 +49,9 @@ impl Default for Config {
             permissions: PermissionsConfig::default(),
             mcp: McpConfig::default(),
             prompts: PromptsConfig::default(),
+            map: MapConfig::default(),
+            refine: RefineConfig::default(),
+            dispatch: DispatchConfig::default(),
             lanes,
             retro: RetroConfig::default(),
         }
@@ -88,6 +94,10 @@ pub enum Topology {
 pub struct RepoConfig {
     /// Path to the repository (absolute or relative to workspace root).
     pub path: Option<String>,
+    /// Short human description of what this repo/component owns.
+    pub description: Option<String>,
+    /// Optional explicit path to this component's service-map / architecture doc.
+    pub doc: Option<String>,
     /// Override base branch for this repo.
     pub base_branch: Option<String>,
     /// Override coding agent for this repo's worker.
@@ -124,6 +134,12 @@ pub struct WorkspaceConfig {
     pub artifacts_dir: String,
     /// Directory containing local runtime state, receipts, and live hooks (default `.poulpe`).
     pub state_dir: String,
+    /// Directory holding component/service map docs (`index.md` + `<repo>.md`, default `service-map`).
+    pub service_map_dir: String,
+    /// Directory holding refined feature specs/stories (default `stories`).
+    pub stories_dir: String,
+    /// Optional path (file or directory) to product documentation/wiki read during refine/dispatch.
+    pub product_docs: Option<String>,
     /// Directory where git worktrees are created in `worktrees` topology.
     pub worktrees_dir: Option<String>,
     /// Match both `foo-bar` and `foo_bar` when resolving sibling repos.
@@ -141,6 +157,9 @@ impl Default for WorkspaceConfig {
             repos_dir: "..".into(),
             artifacts_dir: "briefs".into(),
             state_dir: ".poulpe".into(),
+            service_map_dir: "service-map".into(),
+            stories_dir: "stories".into(),
+            product_docs: None,
             worktrees_dir: None,
             repo_name_normalization: true,
             repos: IndexMap::new(),
@@ -480,6 +499,163 @@ pub struct PromptsConfig {
     pub brief_continue_file: Option<String>,
     pub brief_library: Option<String>,
     pub brief_library_file: Option<String>,
+}
+
+// --------------------------------------------------------------------------- authoring (map, refine, dispatch)
+
+/// Configuration for `poulpe map` (component / service-map discovery & refresh).
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct MapConfig {
+    /// Override coding agent for `poulpe map` (defaults to `agents.default`).
+    pub agent: Option<String>,
+    /// Override LLM model for `poulpe map` (defaults to `agents.master_model`).
+    pub model: Option<String>,
+    /// Skill name invoked by `poulpe map` (default `poulpe-map`). Set to a custom skill name to override.
+    pub skill: Option<String>,
+    /// Full custom prompt template overriding the built-in map prompt.
+    pub prompt: Option<String>,
+    /// Path to a custom prompt file (relative to workspace root) overriding the built-in map prompt.
+    pub prompt_file: Option<String>,
+    /// Extra instructions appended to the prompt (extend the default skill without forking it).
+    pub extra_instructions: Option<String>,
+    /// Path to a file whose contents are appended to the prompt.
+    pub extra_instructions_file: Option<String>,
+    /// Extra workspace files or directories the agent should consult.
+    pub context_files: Vec<String>,
+    /// Named permission profile from `permissions.profiles`.
+    pub permissions_profile: Option<String>,
+    /// Named MCP profile from `mcp.profiles`.
+    pub mcp_profile: Option<String>,
+    /// Commits behind HEAD before `poulpe doctor` flags a service-map page as stale (`0` disables).
+    pub stale_commits: u32,
+}
+
+impl Default for MapConfig {
+    fn default() -> Self {
+        Self {
+            agent: None,
+            model: None,
+            skill: None,
+            prompt: None,
+            prompt_file: None,
+            extra_instructions: None,
+            extra_instructions_file: None,
+            context_files: Vec::new(),
+            permissions_profile: None,
+            mcp_profile: None,
+            stale_commits: 25,
+        }
+    }
+}
+
+/// Configuration for `poulpe refine` (optional feature discussion & specification stage).
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct RefineConfig {
+    /// Enable the optional refine stage (`false` for smaller teams that dispatch directly).
+    pub enabled: bool,
+    /// Override coding agent for `poulpe refine` (defaults to `agents.default`).
+    pub agent: Option<String>,
+    /// Override LLM model for `poulpe refine` (defaults to `agents.master_model`).
+    pub model: Option<String>,
+    /// Skill name invoked by `poulpe refine` (default `poulpe-refine`). Set e.g. `po-refine` to override.
+    pub skill: Option<String>,
+    /// Full custom prompt template overriding the built-in refine prompt.
+    pub prompt: Option<String>,
+    /// Path to a custom prompt file (relative to workspace root) overriding the built-in refine prompt.
+    pub prompt_file: Option<String>,
+    /// Extra instructions appended to the prompt (extend the default skill without forking it).
+    pub extra_instructions: Option<String>,
+    /// Path to a file whose contents are appended to the prompt.
+    pub extra_instructions_file: Option<String>,
+    /// Extra workspace files or directories the agent should consult.
+    pub context_files: Vec<String>,
+    /// Named permission profile from `permissions.profiles`.
+    pub permissions_profile: Option<String>,
+    /// Named MCP profile from `mcp.profiles`.
+    pub mcp_profile: Option<String>,
+}
+
+impl Default for RefineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            agent: None,
+            model: None,
+            skill: None,
+            prompt: None,
+            prompt_file: None,
+            extra_instructions: None,
+            extra_instructions_file: None,
+            context_files: Vec::new(),
+            permissions_profile: None,
+            mcp_profile: None,
+        }
+    }
+}
+
+/// Configuration for `poulpe dispatch` and `poulpe check` (contract + per-repo brief authoring & validation).
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct DispatchConfig {
+    /// Override coding agent for `poulpe dispatch` (defaults to `agents.default`).
+    pub agent: Option<String>,
+    /// Override LLM model for `poulpe dispatch` (defaults to `agents.master_model`).
+    pub model: Option<String>,
+    /// Skill name invoked by `poulpe dispatch` (default `poulpe-dispatch`). Set e.g. `dispatch` to override.
+    pub skill: Option<String>,
+    /// Full custom prompt template overriding the built-in dispatch prompt.
+    pub prompt: Option<String>,
+    /// Path to a custom prompt file (relative to workspace root) overriding the built-in dispatch prompt.
+    pub prompt_file: Option<String>,
+    /// Extra instructions appended to the prompt (extend the default skill without forking it).
+    pub extra_instructions: Option<String>,
+    /// Path to a file whose contents are appended to the prompt.
+    pub extra_instructions_file: Option<String>,
+    /// Extra workspace files or directories the agent should consult.
+    pub context_files: Vec<String>,
+    /// Named permission profile from `permissions.profiles`.
+    pub permissions_profile: Option<String>,
+    /// Named MCP profile from `mcp.profiles`.
+    pub mcp_profile: Option<String>,
+    /// Default target lane for dispatched anchors (defaults to config's default DAG lane).
+    pub default_lane: Option<String>,
+    /// When `true`, `poulpe check` and `poulpe send` require `contract.md` front matter to have `status: approved`.
+    /// When `false` (default), explicit `status: draft` is still blocked, while missing `status:` stays allowed.
+    pub require_approved_contract: bool,
+    /// Reject briefs that attempt to pre-clear downstream verification/review agents (default `true`).
+    pub forbid_preclear: bool,
+    /// Validate that every brief's `repo:` resolves in the workspace (default `true`).
+    pub validate_repos: bool,
+    /// Optional soft cap on unique tickets per dispatch batch (surfaced as a warning when exceeded).
+    pub max_batch_size: Option<u32>,
+    /// Optional regex for requirement/scenario IDs (e.g. `(?:US|REQ|AC)-\d+(?:/S\d+)?`).
+    /// When set, `poulpe check` verifies every ID in `contract.md` is owned by at least one brief.
+    pub requirement_id_pattern: Option<String>,
+}
+
+impl Default for DispatchConfig {
+    fn default() -> Self {
+        Self {
+            agent: None,
+            model: None,
+            skill: None,
+            prompt: None,
+            prompt_file: None,
+            extra_instructions: None,
+            extra_instructions_file: None,
+            context_files: Vec::new(),
+            permissions_profile: None,
+            mcp_profile: None,
+            default_lane: None,
+            require_approved_contract: false,
+            forbid_preclear: true,
+            validate_repos: true,
+            max_batch_size: None,
+            requirement_id_pattern: None,
+        }
+    }
 }
 
 // --------------------------------------------------------------------------- lanes & post_stages

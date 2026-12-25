@@ -6,24 +6,30 @@
 //! user, write `poulpe.yaml` / `poulpe.json`, and validate it via `poulpe config validate` and
 //! `poulpe doctor`.
 
-use crate::agents::{detect_agents, driver_for, resolve_agent_id, resolve_binary, which_bin};
+use crate::agents::{detect_agents, resolve_agent_id, which_bin};
+use crate::authoring::{self, ForegroundLaunchOpts, MapOpts};
 use crate::config::find_config;
 use crate::config::schema::Config;
 use crate::init::InitFormat;
 use crate::workspace::{Ctx, sh_quote};
 use anyhow::{Context, Result, bail};
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CONFIG_DOC: &str = include_str!("../docs/configuration.md");
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SetupOpts {
     pub agent: Option<String>,
     pub model: Option<String>,
     pub format: Option<InitFormat>,
     pub output: Option<PathBuf>,
     pub dry_run: bool,
+    /// Automatically run `poulpe map` after setup validates `poulpe.yaml`.
+    pub run_map: bool,
+    /// Skip prompting to run `poulpe map` after setup completes.
+    pub no_map: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +121,7 @@ pub fn inspect_workspace(cwd: &Path, ctx: &Ctx) -> WorkspaceProbe {
         ".github",
         "AGENTS.md",
         "briefs",
+        "service-map",
         "wiki",
         "stories",
         "triage",
@@ -244,8 +251,9 @@ pub fn build_setup_prompt(
    - **Topology & repos**: single-repo (`worktrees`) vs multi-repo (`sibling_repos` or `explicit_map`), any hosted shared libraries, git `base_branch` and branch templates.
    - **Agents & models**: default agent (`auto`, `claude`, `antigravity`, `codex`, `copilot`, or custom), `master_model` (orchestrator), `worker_model` (default implementation workers), and any per-repo model/agent overrides (`agents.models_by_repo` or `workspace.repos.<repo>.model`).
    - **Workflow lanes & post-stages**: which lanes they want (`dag`, `staged` with a pre-DAG gate file like `investigation.md`, `pool` for batch triage/sweeps) and ordered `post_stages` (`merge_wait`, `worker_session` with optional `skip_if`, `command`, `retro`).
+   - **Pre-orchestration authoring (`map`, `refine`, `dispatch`)**: ask whether they want the optional `refine` stage enabled (`refine.enabled: true` for larger teams writing stories/specs, or `false` to jump straight to `poulpe dispatch`), where their component map (`workspace.service_map_dir`, default `service-map`) and product docs (`workspace.product_docs`) live, whether they want strict contract approval (`dispatch.require_approved_contract`), and whether they use custom skills or extensions (`skill`, `extra_instructions`, `extra_instructions_file`). Note: after setup finishes, `poulpe map` can investigate the configured codebases to prefill `service-map/` — don't try to map every codebase inside this setup session.
    - **Optional integrations**: Git forge (`github`, `gitlab`, `command`, or `none`, plus `pr_sync`), Issue tracker (`jira`, `github_issues`, `linear`, `command`, or `none`, plus optional forward-only `auto_transition`), Docs sync (`git_log`, `command`, or `none`), and Retro & cost analytics.
-   - **Portable skills & shims**: ask whether they also want to install `.agents/skills/poulpe-*`, `AGENTS.md`, and `.claude/` / `.github/` shims (you can run `{poulpe} init --no-shims` or create them directly without overwriting their new config).
+   - **Portable skills & shims**: ask whether they also want to install `.agents/skills/poulpe-*`, `AGENTS.md`, and `.claude/` / `.github/` shims (you can run `{poulpe} skills sync` or create them directly without overwriting their new config).
 3. If an existing config already exists at `{output}`, read it first and ask whether to update it or start fresh.
 4. **Before writing `{output}`**, show a short summary of the planned configuration and confirm with the user.
 5. **Write `{output}`** cleanly in `{format}` format (omitting unused defaults to keep it readable, with helpful comments if YAML).
@@ -287,38 +295,16 @@ pub fn build_foreground_command(
     model: Option<&str>,
     prompt: &str,
 ) -> Result<(String, Vec<String>)> {
-    let drv = driver_for(ctx, agent_id)?;
-    let bin = resolve_binary(ctx, drv.as_ref());
-    let mut args = Vec::new();
-
-    if let Some(m) = model.filter(|s| !s.is_empty()) {
-        if let Some(cfg) = ctx.cfg.agents.drivers.get(drv.id())
-            && let Some(tpl) = &cfg.model_flag
-        {
-            for tok in tpl.replace("{model}", m).split_whitespace() {
-                args.push(tok.to_string());
-            }
-        } else {
-            args.push("--model".into());
-            args.push(m.to_string());
-        }
-    }
-    if let Some(cfg) = ctx.cfg.agents.drivers.get(drv.id()) {
-        args.extend(cfg.extra_args.clone());
-    }
-
-    match drv.id() {
-        "antigravity" | "copilot" => {
-            args.push("-i".into());
-            args.push(prompt.to_string());
-        }
-        // claude, codex, and default custom CLI take the initial prompt positionally
-        _ => {
-            args.push(prompt.to_string());
-        }
-    }
-
-    Ok((bin, args))
+    authoring::build_foreground_command(
+        ctx,
+        agent_id,
+        &ForegroundLaunchOpts {
+            session_tag: "setup".into(),
+            model: model.map(String::from),
+            ..Default::default()
+        },
+        prompt,
+    )
 }
 
 /// Run `poulpe setup` interactively in the current terminal (or print plan on `--dry-run`).
@@ -393,10 +379,58 @@ pub fn run_setup(cwd: &Path, opts: &SetupOpts) -> Result<Vec<String>> {
     let mut out = Vec::new();
     if output_path.is_file() {
         match crate::config::load_file(&output_path) {
-            Ok(_) => out.push(format!(
-                "Setup complete: {} is valid! Run `poulpe doctor` or `poulpe` to launch the dashboard.",
-                output_path.display()
-            )),
+            Ok(loaded_cfg) => {
+                out.push(format!(
+                    "Setup complete: {} is valid! Run `poulpe doctor` or `poulpe` to launch the dashboard.",
+                    output_path.display()
+                ));
+                let root = output_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| cwd.to_path_buf());
+                let new_ctx = Ctx::new(root, Some(output_path.clone()), loaded_cfg);
+                let map_index = new_ctx.service_map_dir().join("index.md");
+                let should_map = if opts.no_map {
+                    false
+                } else if opts.run_map {
+                    true
+                } else if !map_index.is_file() && std::io::stdin().is_terminal() {
+                    eprint!(
+                        "Prefill `{}/` by investigating your configured codebases now (`poulpe map`)? [Y/n] ",
+                        new_ctx.cfg.workspace.service_map_dir
+                    );
+                    let _ = std::io::stderr().flush();
+                    let mut answer = String::new();
+                    std::io::stdin()
+                        .read_line(&mut answer)
+                        .ok()
+                        .is_some()
+                        && matches!(
+                            answer.trim().to_ascii_lowercase().as_str(),
+                            "" | "y" | "yes"
+                        )
+                } else {
+                    false
+                };
+
+                if should_map {
+                    let map_lines = authoring::run_map(
+                        &new_ctx,
+                        &MapOpts {
+                            repos: Vec::new(),
+                            agent: opts.agent.clone(),
+                            model: opts.model.clone(),
+                            dry_run: false,
+                        },
+                    )?;
+                    out.extend(map_lines);
+                } else if !map_index.is_file() {
+                    out.push(format!(
+                        "Next: run `poulpe map` to investigate your codebases and prefill `{}/`.",
+                        new_ctx.cfg.workspace.service_map_dir
+                    ));
+                }
+            }
             Err(e) => out.push(format!(
                 "Warning: {} was written but failed validation ({e}). Run `poulpe --config {} config validate` to inspect.",
                 output_path.display(),

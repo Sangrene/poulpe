@@ -1,6 +1,7 @@
 //! `poulpe init` (config + portable `.agents/skills/` + agent shims) and `poulpe doctor`.
 
 use crate::agents::{detect_agents, resolve_agent_id};
+use crate::authoring;
 use crate::config::schema::{
     Config, ForgeType, LaneConfig, LaneKind, PostStageConfig, PostStageKind, Topology, TrackerType,
 };
@@ -11,11 +12,23 @@ use indexmap::IndexMap;
 use std::path::Path;
 use std::process::Command;
 
+const SKILL_MAP: &str = include_str!("../templates/skills/poulpe-map/SKILL.md");
+const SKILL_REFINE: &str = include_str!("../templates/skills/poulpe-refine/SKILL.md");
+const SKILL_DISPATCH: &str = include_str!("../templates/skills/poulpe-dispatch/SKILL.md");
 const SKILL_ORCHESTRATE: &str =
     include_str!("../templates/skills/poulpe-orchestrate/SKILL.md");
 const SKILL_INVESTIGATE: &str =
     include_str!("../templates/skills/poulpe-investigate/SKILL.md");
 const SKILL_TRIAGE: &str = include_str!("../templates/skills/poulpe-triage/SKILL.md");
+
+pub const BUILTIN_SKILLS: &[(&str, &str)] = &[
+    ("poulpe-map", SKILL_MAP),
+    ("poulpe-refine", SKILL_REFINE),
+    ("poulpe-dispatch", SKILL_DISPATCH),
+    ("poulpe-orchestrate", SKILL_ORCHESTRATE),
+    ("poulpe-investigate", SKILL_INVESTIGATE),
+    ("poulpe-triage", SKILL_TRIAGE),
+];
 
 #[derive(Clone, Copy, Debug)]
 pub enum InitPreset {
@@ -63,28 +76,14 @@ pub fn init(dir: &Path, opts: &InitOpts) -> Result<Vec<String>> {
     out.push(format!("wrote {}", cfg_path.display()));
 
     // Write canonical portable skills under `.agents/skills/` (Antigravity, Codex, Claude, Cursor)
-    let skills = [
-        ("poulpe-orchestrate", SKILL_ORCHESTRATE),
-        ("poulpe-investigate", SKILL_INVESTIGATE),
-        ("poulpe-triage", SKILL_TRIAGE),
-    ];
-    for (name, content) in skills {
-        let p = dir.join(".agents/skills").join(name).join("SKILL.md");
-        if !p.exists() || opts.force {
-            if let Some(parent) = p.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&p, content)?;
-            out.push(format!("wrote {}", p.display()));
-        }
-    }
+    out.extend(sync_skills(dir, opts.force, opts.no_shims)?);
 
     // Ensure AGENTS.md references Poulpe
     let agents_md = dir.join("AGENTS.md");
     let section = "\n## Poulpe Orchestrator\n\n\
 This workspace uses [Poulpe](poulpe.yaml) to coordinate multi-session AI workflows.\n\
-Shared skills live in `.agents/skills/` (`poulpe-orchestrate`, `poulpe-investigate`, `poulpe-triage`).\n\
-Run `poulpe doctor` to check available agents and integrations, or `poulpe` to open the dashboard.\n";
+Shared skills live in `.agents/skills/` (`poulpe-map`, `poulpe-refine`, `poulpe-dispatch`, `poulpe-orchestrate`, `poulpe-investigate`, `poulpe-triage`).\n\
+Run `poulpe doctor` to check available agents and integrations, `poulpe map` to map components, `poulpe dispatch` to draft contracts & briefs, or `poulpe` to open the dashboard.\n";
     if !agents_md.exists() {
         std::fs::write(&agents_md, format!("# Project Instructions\n{section}"))?;
         out.push(format!("wrote {}", agents_md.display()));
@@ -105,17 +104,6 @@ Run `poulpe doctor` to check available agents and integrations, or `poulpe` to o
             std::fs::write(&claude_md, "# Project instructions\n\n@../AGENTS.md\n")?;
             out.push(format!("wrote {}", claude_md.display()));
         }
-        let claude_skills = claude_dir.join("skills");
-        if !claude_skills.exists() && !claude_skills.is_symlink() {
-            #[cfg(unix)]
-            {
-                std::os::unix::fs::symlink("../.agents/skills", &claude_skills)?;
-                out.push(format!(
-                    "linked {} -> ../.agents/skills",
-                    claude_skills.display()
-                ));
-            }
-        }
         let copilot_md = dir.join(".github/copilot-instructions.md");
         if !copilot_md.exists() {
             if let Some(parent) = copilot_md.parent() {
@@ -129,8 +117,124 @@ Run `poulpe doctor` to check available agents and integrations, or `poulpe` to o
         }
     }
 
-    out.push("done! Run `poulpe doctor` to verify your setup, or `poulpe` to open the dashboard.".into());
+    out.push("done! Run `poulpe doctor` to verify your setup, `poulpe map` to map components, or `poulpe` to open the dashboard.".into());
     Ok(out)
+}
+
+/// Install or refresh Poulpe's built-in skills under `.agents/skills/` without touching `poulpe.yaml`
+/// or user-defined custom skills.
+pub fn sync_skills(dir: &Path, force: bool, no_shims: bool) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for &(name, content) in BUILTIN_SKILLS {
+        let p = dir.join(".agents/skills").join(name).join("SKILL.md");
+        if !p.exists() {
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&p, content)?;
+            out.push(format!("wrote {}", p.display()));
+        } else if force {
+            let existing = std::fs::read_to_string(&p).unwrap_or_default();
+            if existing != content {
+                std::fs::write(&p, content)?;
+                out.push(format!("updated {}", p.display()));
+            } else {
+                out.push(format!("up-to-date {}", p.display()));
+            }
+        } else {
+            out.push(format!("kept existing {} (use --force to overwrite)", p.display()));
+        }
+    }
+    if !no_shims {
+        let claude_dir = dir.join(".claude");
+        let claude_skills = claude_dir.join("skills");
+        if !claude_skills.exists() && !claude_skills.is_symlink() {
+            std::fs::create_dir_all(&claude_dir)?;
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink("../.agents/skills", &claude_skills)?;
+                out.push(format!(
+                    "linked {} -> ../.agents/skills",
+                    claude_skills.display()
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Report built-in skills status and configured authoring overrides.
+pub fn list_skills(ctx: &Ctx) -> Vec<String> {
+    let mut out = Vec::new();
+    out.push("Built-in skills (.agents/skills/):".into());
+    for &(name, content) in BUILTIN_SKILLS {
+        let p = ctx.root.join(".agents/skills").join(name).join("SKILL.md");
+        let status = match std::fs::read_to_string(&p) {
+            Ok(cur) if cur == content => "installed (up to date)",
+            Ok(_) => "installed (modified locally — run `poulpe skills sync --force` to reset)",
+            Err(_) => "missing (run `poulpe skills sync`)",
+        };
+        out.push(format!("  - {:<20} {status}", name));
+    }
+    out.push(String::new());
+    out.push("Configured authoring skills & extensions:".into());
+    let describe = |label: &str,
+                    enabled: Option<bool>,
+                    skill: Option<&str>,
+                    default_skill: &str,
+                    has_prompt: bool,
+                    has_extra: bool| {
+        let active = skill.filter(|s| !s.is_empty()).unwrap_or(default_skill);
+        let mut tags = Vec::new();
+        if enabled == Some(false) {
+            tags.push("disabled");
+        }
+        if has_prompt {
+            tags.push("custom prompt override");
+        } else if active != default_skill {
+            tags.push("custom skill override");
+        }
+        if has_extra {
+            tags.push("extended");
+        }
+        let suffix = if tags.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", tags.join(", "))
+        };
+        format!("  - {:<12} skill={active}{suffix}", label)
+    };
+    out.push(describe(
+        "map",
+        None,
+        ctx.cfg.map.skill.as_deref(),
+        "poulpe-map",
+        ctx.cfg.map.prompt.is_some() || ctx.cfg.map.prompt_file.is_some(),
+        ctx.cfg.map.extra_instructions.is_some()
+            || ctx.cfg.map.extra_instructions_file.is_some()
+            || !ctx.cfg.map.context_files.is_empty(),
+    ));
+    out.push(describe(
+        "refine",
+        Some(ctx.cfg.refine.enabled),
+        ctx.cfg.refine.skill.as_deref(),
+        "poulpe-refine",
+        ctx.cfg.refine.prompt.is_some() || ctx.cfg.refine.prompt_file.is_some(),
+        ctx.cfg.refine.extra_instructions.is_some()
+            || ctx.cfg.refine.extra_instructions_file.is_some()
+            || !ctx.cfg.refine.context_files.is_empty(),
+    ));
+    out.push(describe(
+        "dispatch",
+        None,
+        ctx.cfg.dispatch.skill.as_deref(),
+        "poulpe-dispatch",
+        ctx.cfg.dispatch.prompt.is_some() || ctx.cfg.dispatch.prompt_file.is_some(),
+        ctx.cfg.dispatch.extra_instructions.is_some()
+            || ctx.cfg.dispatch.extra_instructions_file.is_some()
+            || !ctx.cfg.dispatch.context_files.is_empty(),
+    ));
+    out
 }
 
 fn preset_config(project: &str, preset: InitPreset) -> Config {
@@ -144,6 +248,7 @@ fn preset_config(project: &str, preset: InitPreset) -> Config {
             cfg.workspace.artifacts_dir = ".poulpe-briefs".into();
             cfg.forge.kind = ForgeType::None;
             cfg.tracker.kind = TrackerType::None;
+            cfg.refine.enabled = false;
             if let Some(f) = cfg.lanes.get_mut("feature") {
                 f.label = "Tasks".into();
                 f.post_stages = vec![PostStageConfig {
@@ -246,6 +351,7 @@ fn preset_config(project: &str, preset: InitPreset) -> Config {
             };
             lanes.insert("triage".into(), triage);
             cfg.lanes = lanes;
+            cfg.dispatch.max_batch_size = Some(4);
         }
     }
     cfg
@@ -353,6 +459,46 @@ pub fn doctor(ctx: &Ctx) -> Vec<String> {
         docs::enabled(ctx)
     ));
     out.push(format!("  retro        : enabled={}", ctx.cfg.retro.enabled));
+
+    // Check authoring & service map
+    out.push(String::new());
+    out.push("Authoring:".into());
+    out.push(format!(
+        "  map          : skill={} (dir: {}, stale_commits={})",
+        ctx.cfg.map.skill.as_deref().unwrap_or("poulpe-map"),
+        ctx.cfg.workspace.service_map_dir,
+        ctx.cfg.map.stale_commits
+    ));
+    out.push(format!(
+        "  refine       : enabled={}, skill={} (stories_dir: {})",
+        ctx.cfg.refine.enabled,
+        ctx.cfg.refine.skill.as_deref().unwrap_or("poulpe-refine"),
+        ctx.cfg.workspace.stories_dir
+    ));
+    out.push(format!(
+        "  dispatch     : skill={}, require_approved_contract={}, forbid_preclear={}",
+        ctx.cfg.dispatch.skill.as_deref().unwrap_or("poulpe-dispatch"),
+        ctx.cfg.dispatch.require_approved_contract,
+        ctx.cfg.dispatch.forbid_preclear
+    ));
+
+    out.push(String::new());
+    let (has_index, map_entries) = authoring::inspect_service_map(ctx);
+    out.push(format!(
+        "Service map ({}/):",
+        ctx.cfg.workspace.service_map_dir
+    ));
+    out.push(format!(
+        "  index.md     : {}",
+        if has_index {
+            "OK"
+        } else {
+            "missing (run `poulpe map`)"
+        }
+    ));
+    for entry in map_entries {
+        out.push(format!("  - {:<24} {}", entry.repo, entry.status));
+    }
 
     out
 }

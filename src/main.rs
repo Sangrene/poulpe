@@ -1,6 +1,6 @@
 //! Poulpe — standalone, YAML/JSON-configurable multi-agent AI workflow orchestrator.
 
-use poulpe::{config, engine, init, integrations, setup, tui, upgrade, workspace};
+use poulpe::{authoring, config, engine, init, integrations, setup, tui, upgrade, workspace};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -76,6 +76,75 @@ enum Cmd {
         /// Inspect workspace and print the setup plan & prompt without launching the agent.
         #[arg(long)]
         dry_run: bool,
+        /// Automatically run `poulpe map` after writing a valid config.
+        #[arg(long, conflicts_with = "no_map")]
+        map: bool,
+        /// Skip offering to run `poulpe map` after setup finishes.
+        #[arg(long)]
+        no_map: bool,
+    },
+    /// Map/refresh workspace repositories or modules into `<service_map_dir>/` (read-only agent session).
+    Map {
+        /// Optional specific component/repo names to map or refresh (defaults to all discovered repos).
+        repos: Vec<String>,
+        /// Override coding agent (`auto`, `claude`, `antigravity`/`agy`, `codex`, `copilot`, or custom).
+        #[arg(long)]
+        agent: Option<String>,
+        /// Override LLM model for the mapping session.
+        #[arg(long)]
+        model: Option<String>,
+        /// Print resolved command and prompt without launching the agent.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Optional feature discussion & refinement session (idea -> stories/specs under `<stories_dir>/`).
+    Refine {
+        /// Optional initial feature idea, topic, or ticket reference.
+        topic: Vec<String>,
+        /// Override coding agent.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Override LLM model for the refine session.
+        #[arg(long)]
+        model: Option<String>,
+        /// Run even when `refine.enabled: false` in config.
+        #[arg(long)]
+        force: bool,
+        /// Print resolved command and prompt without launching the agent.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Draft a human-approved `contract.md` and per-component briefs under `<artifacts_dir>/<ANCHOR>/`.
+    Dispatch {
+        /// Optional feature description, story path, or tracker key(s).
+        input: Vec<String>,
+        /// Explicit anchor ID (e.g. `FEAT-42`); if omitted, agreed during the session.
+        #[arg(long)]
+        anchor: Option<String>,
+        /// Target lane ID (defaults to `dispatch.default_lane` or config default lane).
+        #[arg(long)]
+        lane: Option<String>,
+        /// Override coding agent.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Override LLM model for the dispatch session.
+        #[arg(long)]
+        model: Option<String>,
+        /// Print resolved command and prompt without launching the agent.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Mechanically verify an anchor's contract, briefs, repos, DAG acyclicity, and invariants.
+    Check {
+        anchor: String,
+        /// Treat warnings as errors (exit non-zero on any warning).
+        #[arg(long)]
+        strict: bool,
+    },
+    /// List or sync Poulpe's built-in `.agents/skills/poulpe-*` skills without touching custom skills.
+    Skills {
+        #[command(subcommand)]
+        sub: SkillsCmd,
     },
     /// Diagnose config, tmux, detected coding agents, model configuration, and integrations.
     Doctor,
@@ -222,6 +291,21 @@ enum ConfigCmd {
 }
 
 #[derive(Subcommand)]
+enum SkillsCmd {
+    /// Show status of built-in skills and configured authoring overrides/extensions.
+    List,
+    /// Install missing built-in skills into `.agents/skills/` (use `--force` to refresh them).
+    Sync {
+        /// Overwrite existing built-in `poulpe-*` skill files with the current binary's version.
+        #[arg(long)]
+        force: bool,
+        /// Skip creating `.claude/skills` symlink shim.
+        #[arg(long)]
+        no_shims: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum PoolCmd {
     /// Start a new pool run and launch its master session.
     Start {
@@ -307,6 +391,8 @@ fn real_main() -> Result<()> {
         format,
         output,
         dry_run,
+        map,
+        no_map,
     }) = cli.cmd
     {
         let cwd = std::env::current_dir()?;
@@ -322,6 +408,8 @@ fn real_main() -> Result<()> {
                 format: fmt,
                 output,
                 dry_run,
+                run_map: map,
+                no_map,
             },
         )?);
         return Ok(());
@@ -363,6 +451,75 @@ fn real_main() -> Result<()> {
             }
         }
         Cmd::Init { .. } | Cmd::Setup { .. } | Cmd::Upgrade { .. } => unreachable!(),
+        Cmd::Map {
+            repos,
+            agent,
+            model,
+            dry_run,
+        } => {
+            print_lines(authoring::run_map(
+                &ctx,
+                &authoring::MapOpts {
+                    repos,
+                    agent,
+                    model,
+                    dry_run,
+                },
+            )?);
+        }
+        Cmd::Refine {
+            topic,
+            agent,
+            model,
+            force,
+            dry_run,
+        } => {
+            let joined = topic.join(" ");
+            print_lines(authoring::run_refine(
+                &ctx,
+                &authoring::RefineOpts {
+                    topic: (!joined.is_empty()).then_some(joined),
+                    agent,
+                    model,
+                    force,
+                    dry_run,
+                },
+            )?);
+        }
+        Cmd::Dispatch {
+            input,
+            anchor,
+            lane,
+            agent,
+            model,
+            dry_run,
+        } => {
+            let joined = input.join(" ");
+            print_lines(authoring::run_dispatch(
+                &ctx,
+                &authoring::DispatchOpts {
+                    anchor,
+                    lane,
+                    input: (!joined.is_empty()).then_some(joined),
+                    agent,
+                    model,
+                    dry_run,
+                },
+            )?);
+        }
+        Cmd::Check { anchor, strict } => {
+            let rep = engine::check::check_anchor(&ctx, &anchor)?;
+            print_lines(rep.format_lines());
+            if !rep.is_ok(strict) {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Skills { sub } => match sub {
+            SkillsCmd::List => print_lines(init::list_skills(&ctx)),
+            SkillsCmd::Sync { force, no_shims } => {
+                print_lines(init::sync_skills(&ctx.root, force, no_shims)?);
+            }
+        },
         Cmd::Doctor => print_lines(init::doctor(&ctx)),
         Cmd::Config { sub } => match sub {
             ConfigCmd::Schema => unreachable!(),

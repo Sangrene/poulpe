@@ -101,6 +101,93 @@ impl Ctx {
         self.state_root().join(anchor)
     }
 
+    pub fn service_map_dir(&self) -> PathBuf {
+        self.resolve_rel(&self.cfg.workspace.service_map_dir)
+    }
+
+    pub fn stories_dir(&self) -> PathBuf {
+        self.resolve_rel(&self.cfg.workspace.stories_dir)
+    }
+
+    pub fn product_docs_path(&self) -> Option<PathBuf> {
+        self.cfg
+            .workspace
+            .product_docs
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|p| self.resolve_rel(p))
+    }
+
+    /// Resolve the service-map / component doc path for `repo`.
+    pub fn component_doc_path(&self, repo: &str) -> PathBuf {
+        if let Some(rc) = self.cfg.lookup_repo_cfg(repo)
+            && let Some(doc) = &rc.doc
+            && !doc.is_empty()
+        {
+            return self.resolve_rel(doc);
+        }
+        let dir = self.service_map_dir();
+        let direct = dir.join(format!("{repo}.md"));
+        if direct.is_file() || !self.cfg.workspace.repo_name_normalization {
+            return direct;
+        }
+        for alt in [repo.replace('_', "-"), repo.replace('-', "_")] {
+            let p = dir.join(format!("{alt}.md"));
+            if p.is_file() {
+                return p;
+            }
+        }
+        direct
+    }
+
+    /// Discover known local repositories `(name, path)` for authoring/mapping/doctor.
+    pub fn discover_repos(&self) -> Vec<(String, PathBuf)> {
+        let mut found: std::collections::BTreeMap<String, PathBuf> =
+            std::collections::BTreeMap::new();
+        for (name, rc) in &self.cfg.workspace.repos {
+            if let Some(p) = &rc.path {
+                let resolved = self.resolve_rel(p);
+                if resolved.is_dir() {
+                    found.insert(name.clone(), resolved);
+                }
+            } else if let Ok(p) = self.find_repo(name) {
+                found.insert(name.clone(), p);
+            }
+        }
+        match self.cfg.workspace.topology {
+            Topology::SiblingRepos => {
+                let base = self.repos_dir();
+                let root_canon = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
+                for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if !p.is_dir() || !p.join(".git").exists() {
+                        continue;
+                    }
+                    let p_canon = p.canonicalize().unwrap_or_else(|_| p.clone());
+                    if p_canon == root_canon {
+                        continue;
+                    }
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let already = found.keys().any(|k| {
+                        k == &name
+                            || (self.cfg.workspace.repo_name_normalization
+                                && k.replace('-', "_") == name.replace('-', "_"))
+                    });
+                    if !already {
+                        found.insert(name, p);
+                    }
+                }
+            }
+            Topology::Worktrees => {
+                if found.is_empty() {
+                    found.insert(self.cfg.project.clone(), self.root.clone());
+                }
+            }
+            Topology::ExplicitMap => {}
+        }
+        found.into_iter().collect()
+    }
+
     pub fn repos_dir(&self) -> PathBuf {
         self.resolve_rel(&self.cfg.workspace.repos_dir)
     }

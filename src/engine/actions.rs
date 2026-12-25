@@ -3,10 +3,11 @@
 use crate::agents::{LaunchSpec, driver_for, resolve_agent_id};
 use crate::config::schema::{LaneConfig, LaneKind, PostStageConfig, PostStageKind};
 use crate::config::{resolve_mcp, resolve_permissions, template};
+use crate::engine::check;
 use crate::engine::plan::{ATTENTION_LABELS, Snapshot, WorkerRow, analyse, resolve_exec, worker_rows};
 use crate::engine::tmux::Tmux;
 use crate::integrations::{docs, forge, tracker};
-use crate::workspace::brief::{load_briefs, new_branch_demand};
+use crate::workspace::brief::{load_briefs, new_branch_demand, preclear_demand};
 use crate::workspace::state::{
     Live, Receipt, State, has_state, live, load_state, receipts, save_state, stage_skipped,
     write_json,
@@ -334,6 +335,17 @@ pub struct SendOpts {
 pub fn send(ctx: &Ctx, anchor: &str, o: &SendOpts) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let snap = Snapshot::load(ctx, anchor)?;
+    let lane = ctx.lane_cfg(&snap.lane_id)?.clone();
+    if !o.force && !o.resend {
+        check::check_contract_gate(ctx, anchor, &lane)?;
+        let cycles = check::detect_cycles(&snap.briefs);
+        if let Some(cyc) = cycles.first() {
+            bail!(
+                "dependency cycle detected in {anchor}: {} (fix `after:` or use `--force` on human say-so)",
+                cyc.join(" -> ")
+            );
+        }
+    }
     let stems: Vec<String> = if o.ready {
         analyse(ctx, &snap)?
             .into_iter()
@@ -346,7 +358,6 @@ pub fn send(ctx: &Ctx, anchor: &str, o: &SendOpts) -> Result<Vec<String>> {
     if stems.is_empty() {
         return Ok(vec!["nothing to send".into()]);
     }
-    let lane = ctx.lane_cfg(&snap.lane_id)?.clone();
     let contract_name = lane.contract_file.as_deref().unwrap_or("contract.md");
     let contract = ctx.artifacts_dir(anchor).join(contract_name);
     let tmux = Tmux::new(ctx);
@@ -383,12 +394,21 @@ pub fn send(ctx: &Ctx, anchor: &str, o: &SendOpts) -> Result<Vec<String>> {
             };
             bail!("{stem} not ready: {why} (use --force only on the human's say-so)");
         }
+        let brief_text = std::fs::read_to_string(&r.brief.path)?;
         if ctx.cfg.git.forbid_new_branch_in_brief
-            && let Some(demand) = new_branch_demand(&std::fs::read_to_string(&r.brief.path)?)
+            && let Some(demand) = new_branch_demand(&brief_text)
             && !o.force
         {
             bail!(
                 "{stem} asks for a new branch or PR ({demand:?}). One branch and one PR per repo: reword the brief, or use `poulpe branch` if the human changed the branch."
+            );
+        }
+        if ctx.cfg.dispatch.forbid_preclear
+            && let Some(pc) = preclear_demand(&brief_text)
+            && !o.force
+        {
+            bail!(
+                "{stem} attempts to pre-clear downstream verification ({pc:?}). Remove it or pass `--force` on human say-so."
             );
         }
 

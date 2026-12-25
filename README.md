@@ -36,7 +36,8 @@ cargo install --path .
 ## Quick Start
 
 ```sh
-# Option A: Interactive AI-guided setup (interviews you and writes + validates poulpe.yaml/json)
+# Option A: Interactive AI-guided setup (interviews you, writes + validates poulpe.yaml/json,
+#           and offers to prefill `service-map/` via `poulpe map`)
 poulpe setup                         # auto-detects claude / agy / codex / copilot
 poulpe setup --agent agy --format json --output poulpe.json
 
@@ -44,10 +45,19 @@ poulpe setup --agent agy --format json --output poulpe.json
 poulpe init --preset multi-repo      # or: single-repo | full-sdlc
 poulpe init --format json            # JSON config instead of YAML
 
-# Verify tmux, detected agents, models, and integrations
+# Map your codebases into `service-map/` (read-only agent session, refreshable per repo anytime)
+poulpe map                           # or: poulpe map api-service
+
+# Verify tmux, detected agents, models, service-map freshness, and integrations
 poulpe doctor
 
-# Open the interactive TUI dashboard
+# Author & validate briefs (optional `refine`, or go straight to `dispatch`!)
+poulpe refine "Webhook notifications"   # optional (disable via `refine.enabled: false`)
+poulpe dispatch --anchor FEAT-42        # drafts contract.md (human gate!) -> briefs -> `poulpe check`
+poulpe check FEAT-42                    # mechanical validation of contract, repos, DAG, invariants
+
+# Start orchestration & open the interactive TUI dashboard
+poulpe start FEAT-42
 poulpe
 ```
 
@@ -84,9 +94,24 @@ Workers, hooks, and tmux windows automatically inherit `POULPE_ROOT` and `POULPE
 
 ### 1. Multi-Repo Feature Workflow (`dag` lane)
 
-#### Step 1 — What to Feed In
+#### Step 1 — Create Briefs (via `poulpe dispatch`, or by hand)
 
-Create a folder under your configured `workspace.artifacts_dir` (default `briefs/`) named after your anchor, containing a `contract.md` and one markdown brief per repo task:
+Use `poulpe dispatch` (optionally preceded by `poulpe map` and `poulpe refine`) to draft a human-approved `contract.md` and per-repo briefs, verified with `poulpe check <ANCHOR>`:
+
+```sh
+# Optional (for larger teams): refine idea -> numbered acceptance criteria in stories/
+poulpe refine "Add webhook notifications"
+
+# Dispatch directly from a refined story, a ticket key, or a feature description
+poulpe dispatch --anchor FEAT-42 "Add webhook notifications"
+
+# Mechanically verify contract approval, repo resolution, DAG acyclicity, and invariants
+poulpe check FEAT-42
+```
+
+Small teams can set `refine.enabled: false` in `poulpe.yaml` and jump straight into `poulpe dispatch`. You can also customize authoring either by **overriding** a skill (`refine.skill: my-refine`, `dispatch.skill: my-dispatch`) or **extending** Poulpe's defaults (`extra_instructions`, `extra_instructions_file`, `context_files`) without forking `.agents/skills/poulpe-*`.
+
+The resulting folder under your configured `workspace.artifacts_dir` (default `briefs/`) looks like:
 
 ```text
 briefs/
@@ -287,6 +312,12 @@ poulpe reopen FEAT-42
 
 ```sh
 poulpe                                           # Open Ratatui TUI dashboard
+poulpe setup [--map | --no-map]                  # Interactive AI-guided config setup
+poulpe map [REPO...] [--dry-run]                 # Investigate codebases -> service-map/
+poulpe refine [TOPIC...] [--force] [--dry-run]   # Optional idea -> stories/ specs session
+poulpe dispatch [INPUT...] [--anchor ID]         # Draft contract.md (gate) + briefs + check
+poulpe check ANCHOR [--strict]                   # Mechanically verify contract, repos & DAG
+poulpe skills list | sync [--force]              # Inspect or refresh built-in .agents/skills/
 poulpe start ANCHOR [--lane feature] [--agent auto] [--model M] [--worker-model M]
 poulpe plan ANCHOR                               # Inspect brief DAG & readiness
 poulpe send ANCHOR --ready                       # Spawn/feed workers for ready briefs

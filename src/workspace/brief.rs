@@ -210,9 +210,31 @@ static NEW_BRANCH: LazyLock<Regex> = LazyLock::new(|| {
 static NEGATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(not|never|no|don't|do not|must not|without)\b").unwrap());
 
+static PRECLEAR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(expected|acceptable|intended|fine|ok)\s+(deviation|violation)\b|\b(do not|don't)\s+flag\b|\bignore\s+(this|the)\s+(violation|deviation)\b",
+    )
+    .unwrap()
+});
+
 /// First line of a brief that demands a new branch or PR (negated reminders pass).
 pub fn new_branch_demand(text: &str) -> Option<String> {
     text.lines()
         .find(|l| NEW_BRANCH.is_match(l) && !NEGATION.is_match(l))
         .map(|l| l.trim().to_string())
+}
+
+/// First match in a brief that attempts to pre-clear a downstream verification/review agent.
+pub fn preclear_demand(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let trimmed = l.trim();
+        // Skip documentation/rule lines that prohibit pre-clearing.
+        if trimmed.to_ascii_lowercase().contains("never say")
+            || trimmed.to_ascii_lowercase().contains("never tell")
+            || trimmed.to_ascii_lowercase().contains("pre-clear nothing")
+        {
+            return None;
+        }
+        PRECLEAR.find(trimmed).map(|m| m.as_str().to_string())
+    })
 }
