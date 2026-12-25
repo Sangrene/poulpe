@@ -1,6 +1,6 @@
 [package]
 name = "poulpe"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Standalone configurable multi-agent AI workflow orchestrator in tmux with a Ratatui dashboard"
 license = "MIT"
