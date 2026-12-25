@@ -1,6 +1,6 @@
 //! Poulpe — standalone, YAML/JSON-configurable multi-agent AI workflow orchestrator.
 
-use poulpe::{config, engine, init, integrations, setup, tui, workspace};
+use poulpe::{config, engine, init, integrations, setup, tui, upgrade, workspace};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -79,6 +79,21 @@ enum Cmd {
     },
     /// Diagnose config, tmux, detected coding agents, model configuration, and integrations.
     Doctor,
+    /// Upgrade the currently installed poulpe binary to the latest GitHub Release.
+    Upgrade {
+        /// Specific release version or tag to install (e.g. `0.1.0` or `v0.1.0`; defaults to `latest`).
+        #[arg(long, value_name = "TAG")]
+        version: Option<String>,
+        /// GitHub repository (`owner/repo`; defaults to `POULPE_REPO` or `Sangrene/poulpe`).
+        #[arg(long, value_name = "OWNER/REPO")]
+        repo: Option<String>,
+        /// Check if a newer release is available without replacing the binary.
+        #[arg(long)]
+        check: bool,
+        /// Reinstall even if the installed binary already matches the target release.
+        #[arg(long)]
+        force: bool,
+    },
     /// Inspect or validate configuration and export JSON Schema.
     Config {
         #[command(subcommand)]
@@ -318,6 +333,22 @@ fn real_main() -> Result<()> {
         println!("{}", config::json_schema()?);
         return Ok(());
     }
+    if let Some(Cmd::Upgrade {
+        version,
+        repo,
+        check,
+        force,
+    }) = cli.cmd
+    {
+        print_lines(upgrade::run_upgrade(&upgrade::UpgradeOpts {
+            version,
+            repo,
+            check,
+            force,
+            ..Default::default()
+        })?);
+        return Ok(());
+    }
 
     let ctx = workspace::Ctx::from_env(cli.config.as_deref())?;
 
@@ -331,7 +362,7 @@ fn real_main() -> Result<()> {
                 t.attach()?;
             }
         }
-        Cmd::Init { .. } | Cmd::Setup { .. } => unreachable!(),
+        Cmd::Init { .. } | Cmd::Setup { .. } | Cmd::Upgrade { .. } => unreachable!(),
         Cmd::Doctor => print_lines(init::doctor(&ctx)),
         Cmd::Config { sub } => match sub {
             ConfigCmd::Schema => unreachable!(),

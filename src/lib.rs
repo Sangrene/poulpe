@@ -7,4 +7,5 @@ pub mod init;
 pub mod integrations;
 pub mod setup;
 pub mod tui;
+pub mod upgrade;
 pub mod workspace;
